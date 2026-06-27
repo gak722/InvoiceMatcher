@@ -2,20 +2,23 @@
 
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   deleteRequest,
   downloadOrderFile,
   downloadPDF,
   exportExtraZip,
   exportMissingCsv,
+  getAnalysisStatus,
   getRequestDetail,
   getResults,
   previewOrderData,
   RequestDetailResponse,
   runAnalysis,
   ResultsResponse,
+  type AnalysisStatusResponse,
 } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import ConfirmModal from '@/components/ConfirmModal';
 import StatusBadge from '@/components/StatusBadge';
 
@@ -24,6 +27,7 @@ type Tab = 'order' | 'pdfs' | 'missing' | 'extra';
 export default function RequestDetail() {
   const params = useParams();
   const router = useRouter();
+  const { isAuthenticated, initialising, isAdmin, isAnalystOrAbove } = useAuth();
   const id = params.id as string;
 
   const [detail, setDetail] = useState<RequestDetailResponse | null>(null);
@@ -45,9 +49,14 @@ export default function RequestDetail() {
   // PDFs
   const [pdfDownloading, setPdfDownloading] = useState<string | null>(null);
 
-  // Analysis
+  // Analysis — async with progress polling
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisProgress, setAnalysisProgress] = useState<{
+    phase: string;
+    percent: number;
+  } | null>(null);
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Results
   const [missingResults, setMissingResults] = useState<ResultsResponse | null>(null);
@@ -82,6 +91,13 @@ export default function RequestDetail() {
   useEffect(() => {
     fetchDetail();
   }, [fetchDetail]);
+
+  // Auth guard
+  useEffect(() => {
+    if (!initialising && !isAuthenticated) {
+      router.replace('/login');
+    }
+  }, [initialising, isAuthenticated, router]);
 
   // Load order preview
   const loadOrderPreview = useCallback(async () => {
@@ -129,24 +145,82 @@ export default function RequestDetail() {
     }
   }, [tab, detail?.has_results, missingResults, extraResults, loadResults]);
 
-  // Run analysis
+  // ── Analysis (async with progress polling) ──────────────────
+
+  // Cleanup poll timer on unmount
+  useEffect(() => {
+    return () => {
+      if (pollTimer.current) clearInterval(pollTimer.current);
+    };
+  }, []);
+
+  const startPolling = useCallback(
+    (jobId: string) => {
+      if (pollTimer.current) clearInterval(pollTimer.current);
+
+      pollTimer.current = setInterval(async () => {
+        try {
+          const status = await getAnalysisStatus(id);
+
+          if (status.progress) {
+            setAnalysisProgress({
+              phase: status.progress.phase,
+              percent: status.progress.percent,
+            });
+          }
+
+          // Terminal states
+          if (status.status === 'completed' || status.status === 'failed') {
+            if (pollTimer.current) clearInterval(pollTimer.current);
+            pollTimer.current = null;
+            setAnalyzing(false);
+
+            if (status.status === 'failed') {
+              setAnalysisError(status.error_message || 'Analysis failed');
+              setAnalysisProgress(null);
+            } else {
+              setAnalysisProgress(null);
+              // Refresh detail and results
+              const data = await getRequestDetail(id);
+              setDetail(data);
+              setMissingResults(null);
+              setExtraResults(null);
+              setTab('missing');
+            }
+          }
+        } catch {
+          // Poll errors are non-fatal — keep trying
+        }
+      }, 2000);
+    },
+    [id]
+  );
+
+  // Run analysis — non-blocking with progress polling
   const handleAnalyze = useCallback(async () => {
     setAnalyzing(true);
     setAnalysisError(null);
+    setAnalysisProgress({ phase: 'queued', percent: 0 });
     try {
-      await runAnalysis(id);
-      // Refresh detail and results
-      const data = await getRequestDetail(id);
-      setDetail(data);
-      setMissingResults(null);
-      setExtraResults(null);
-      setTab('missing');
+      const result = await runAnalysis(id);
+      // result now contains { message, job_id, request_id }
+      if ((result as unknown as Record<string, unknown>).job_id) {
+        startPolling((result as unknown as Record<string, unknown>).job_id as string);
+      } else {
+        // Legacy sync path — shouldn't happen but handle gracefully
+        const data = await getRequestDetail(id);
+        setDetail(data);
+        setMissingResults(null);
+        setExtraResults(null);
+        setTab('missing');
+        setAnalyzing(false);
+      }
     } catch (err) {
       setAnalysisError(err instanceof Error ? err.message : 'Analysis failed');
-    } finally {
       setAnalyzing(false);
+      setAnalysisProgress(null);
     }
-  }, [id]);
+  }, [id, startPolling]);
 
   // Delete
   const handleDelete = useCallback(async () => {
@@ -227,6 +301,17 @@ export default function RequestDetail() {
     }
   }, [id]);
 
+  // Initialising
+  if (initialising) {
+    return (
+      <div className="rounded-lg border bg-white p-12 text-center text-gray-500">
+        Loading…
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) return null;
+
   // Loading / Error
   if (loading) {
     return (
@@ -281,61 +366,67 @@ export default function RequestDetail() {
           </div>
 
           <div className="flex shrink-0 gap-2">
-            {/* Run Analysis */}
-            <button
-              type="button"
-              onClick={handleAnalyze}
-              disabled={!canAnalyze || analyzing}
-              className={`rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
-                analyzing
-                  ? 'bg-blue-400 cursor-wait'
-                  : canAnalyze
-                    ? 'bg-blue-600 hover:bg-blue-700'
-                    : 'bg-gray-400 cursor-not-allowed'
-              }`}
-              title={
-                !detail.order_file_name
-                  ? 'Missing order file'
-                  : detail.pdfs.length === 0
-                    ? 'Missing PDF files'
-                    : detail.status === 'processing'
-                      ? 'Analysis in progress'
-                      : 'Run analysis'
-              }
-            >
-              {analyzing ? (
-                <span className="flex items-center gap-2">
-                  <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24">
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                      fill="none"
-                    />
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                    />
-                  </svg>
-                  Analyzing…
-                </span>
-              ) : (
-                'Run Analysis'
-              )}
-            </button>
+            {/* Run Analysis — analysts & admins only */}
+            {isAnalystOrAbove && (
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={!canAnalyze || analyzing}
+                className={`rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
+                  analyzing
+                    ? 'bg-blue-400 cursor-wait'
+                    : canAnalyze
+                      ? 'bg-blue-600 hover:bg-blue-700'
+                      : 'bg-gray-400 cursor-not-allowed'
+                }`}
+                title={
+                  !detail.order_file_name
+                    ? 'Missing order file'
+                    : detail.pdfs.length === 0
+                      ? 'Missing PDF files'
+                      : detail.status === 'processing'
+                        ? 'Analysis in progress'
+                        : 'Run analysis'
+                }
+              >
+                {analyzing ? (
+                  <span className="flex items-center gap-2">
+                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24">
+                      <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                        fill="none"
+                      />
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                      />
+                    </svg>
+                    {analysisProgress
+                      ? `${analysisProgress.phase} ${analysisProgress.percent}%`
+                      : 'Analyzing…'}
+                  </span>
+                ) : (
+                  'Run Analysis'
+                )}
+              </button>
+            )}
 
-            {/* Delete */}
-            <button
-              type="button"
-              onClick={() => setShowDelete(true)}
-              className="rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
-            >
-              Delete
-            </button>
+            {/* Delete — admins only */}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowDelete(true)}
+                className="rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+              >
+                Delete
+              </button>
+            )}
           </div>
         </div>
 
@@ -343,6 +434,22 @@ export default function RequestDetail() {
         {analysisError && (
           <div className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
             {analysisError}
+          </div>
+        )}
+
+        {/* Analysis progress bar */}
+        {analysisProgress && (
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-sm text-gray-600">
+              <span className="capitalize">{analysisProgress.phase}</span>
+              <span>{analysisProgress.percent}%</span>
+            </div>
+            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-gray-200">
+              <div
+                className="h-full rounded-full bg-blue-500 transition-all duration-500"
+                style={{ width: `${analysisProgress.percent}%` }}
+              />
+            </div>
           </div>
         )}
 

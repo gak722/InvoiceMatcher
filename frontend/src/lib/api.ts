@@ -1,11 +1,35 @@
 /**
  * API client module.
  *
- * All backend calls go through this module so that base URL, auth headers
- * (Phase 2), and error handling are centralised.
+ * All backend calls go through this module so that base URL, auth headers,
+ * and error handling are centralised.
  */
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+/** Key used to persist the JWT in localStorage. */
+const TOKEN_KEY = 'imp_token';
+
+// ── Helpers ────────────────────────────────────────────────────
+
+function getToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function clearToken() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+// ── Error ───────────────────────────────────────────────────────
 
 export class ApiError extends Error {
   status: number;
@@ -15,7 +39,7 @@ export class ApiError extends Error {
   constructor(status: number, body: Record<string, unknown>) {
     const message =
       (body?.detail as string) ??
-      (body?.error as Record<string, unknown>)?.message as string ??
+      ((body?.error as Record<string, unknown>)?.message as string) ??
       `HTTP ${status}`;
     super(message);
     this.name = 'ApiError';
@@ -26,16 +50,32 @@ export class ApiError extends Error {
   }
 }
 
+// ── Core fetch wrapper ─────────────────────────────────────────
+
+export interface ApiOptions extends RequestInit {
+  /** JWT token to use instead of reading from localStorage. */
+  token?: string;
+}
+
 export async function api<T = unknown>(
   path: string,
-  options?: RequestInit
+  options?: ApiOptions
 ): Promise<T> {
+  const token = options?.token ?? getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  // Merge additional headers (e.g. {}) but keep our defaults
+  if (options?.headers) {
+    Object.assign(headers, options.headers);
+  }
+
   const res = await fetch(`${BASE}${path}`, {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
+    headers,
   });
 
   if (!res.ok) {
@@ -45,6 +85,18 @@ export async function api<T = unknown>(
     } catch {
       // ignore parse errors on non-JSON responses
     }
+
+    // Auto-logout on 401
+    if (res.status === 401) {
+      clearToken();
+      if (typeof window !== 'undefined') {
+        // Avoid redirect loops — only redirect if not already on login page
+        if (!window.location.pathname.startsWith('/login')) {
+          window.location.href = '/login';
+        }
+      }
+    }
+
     throw new ApiError(res.status, body);
   }
 
@@ -53,13 +105,20 @@ export async function api<T = unknown>(
 
 export async function apiBlob(
   path: string,
-  options?: RequestInit
+  options?: ApiOptions
 ): Promise<Blob> {
+  const token = options?.token ?? getToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (options?.headers) {
+    Object.assign(headers, options.headers);
+  }
+
   const res = await fetch(`${BASE}${path}`, {
     ...options,
-    headers: {
-      ...options?.headers,
-    },
+    headers,
   });
 
   if (!res.ok) {
@@ -69,6 +128,14 @@ export async function apiBlob(
     } catch {
       // ignore parse errors on non-JSON responses
     }
+
+    if (res.status === 401) {
+      clearToken();
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login';
+      }
+    }
+
     throw new ApiError(res.status, body);
   }
 
@@ -202,6 +269,9 @@ export function uploadOrderFile(
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${BASE}/api/requests/${requestId}/orders`);
+      // Attach auth token
+      const token = getToken();
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
       };
@@ -281,6 +351,9 @@ export function uploadPDFs(
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${BASE}/api/requests/${requestId}/pdfs`);
+      // Attach auth token
+      const token = getToken();
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
       };
@@ -370,6 +443,81 @@ export function getResults(
   return api<ResultsResponse>(
     `/api/requests/${requestId}/results?type=${type}&page=${page}&page_size=${pageSize}`
   );
+}
+
+// ── Analysis Status (async) ─────────────────────────────────────
+
+export interface AnalysisStatusResponse {
+  request_id: string;
+  job_id: string;
+  status: string;
+  progress: {
+    phase: string;
+    current: number;
+    total: number;
+    percent: number;
+  } | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export function getAnalysisStatus(
+  requestId: string
+): Promise<AnalysisStatusResponse> {
+  return api<AnalysisStatusResponse>(
+    `/api/requests/${requestId}/analysis-status`
+  );
+}
+
+// ── Auth / Users ────────────────────────────────────────────────
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  role: 'admin' | 'analyst' | 'viewer';
+  created_at: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: UserProfile;
+}
+
+export interface UserListResponse {
+  items: UserProfile[];
+}
+
+export function loginUser(data: LoginRequest): Promise<LoginResponse> {
+  return api<LoginResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function getMyProfile(): Promise<UserProfile> {
+  return api<UserProfile>('/api/auth/me');
+}
+
+export function listUsers(): Promise<UserListResponse> {
+  return api<UserListResponse>('/api/auth/users');
+}
+
+export function updateUserRole(
+  userId: string,
+  role: string
+): Promise<UserProfile> {
+  return api<UserProfile>(`/api/auth/users/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role }),
+  });
 }
 
 // ── Export ──────────────────────────────────────────────────────

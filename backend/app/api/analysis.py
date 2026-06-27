@@ -1,40 +1,39 @@
-"""Analysis (reconciliation) endpoints — run analysis and fetch results."""
+"""Analysis (reconciliation) endpoints — enqueue background jobs and fetch results."""
 
 import logging
-import time
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_analyst_or_admin, get_current_user
 from app.db.session import get_db
-from app.models import PDFFile, PDFPage, ReconciliationResult, Request
+from app.models import PDFFile, PDFPage, ReconciliationResult, Request, User
 from app.schemas.analysis import (
-    AnalysisResponse,
-    AnalysisSummary,
     ExtraResultItem,
     MissingResultItem,
     ResultsResponse,
 )
-from app.services.reconciliation import run_reconciliation
+from app.schemas.analysis_job import AnalyzeEnqueueResponse
+from app.services.worker import enqueue_analysis
 
 logger = logging.getLogger("api")
 router = APIRouter(tags=["analysis"])
 
 
-@router.post("/api/requests/{request_id}/analyze")
+@router.post("/api/requests/{request_id}/analyze", status_code=status.HTTP_202_ACCEPTED)
 async def analyze_request(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_analyst_or_admin),
     db: AsyncSession = Depends(get_db),
-) -> AnalysisResponse:
-    """Run synchronous reconciliation analysis for a request."""
+) -> AnalyzeEnqueueResponse:
+    """Enqueue background analysis for a request. Returns immediately with a job_id."""
     req = await db.get(Request, request_id)
     if req is None:
         raise HTTPException(status_code=404, detail="Request not found")
 
     # Preconditions
-    select(func.count()).select_from(ReconciliationResult.__table__)  # Placeholder, check order rows
     from app.models import OrderRow
 
     order_exists_q = select(func.count(OrderRow.id)).where(OrderRow.request_id == request_id)
@@ -47,37 +46,30 @@ async def analyze_request(
     if pdf_count == 0:
         raise HTTPException(status_code=400, detail="MISSING_PDFS")
 
-    # Update status
-    req.status = "processing"
-    await db.flush()
-
-    logger.info("analysis.started", extra={"event": "analysis.started", "request_id": str(request_id)})
-
-    start = time.monotonic()
+    # Enqueue background job
     try:
-        summary = await run_reconciliation(request_id, db)
-    except Exception as e:
-        req.status = "error"
-        req.error_message = str(e)
-        await db.flush()
-        logger.error(
-            "analysis.failed", extra={"event": "analysis.failed", "request_id": str(request_id), "error": str(e)}
-        )
-        raise HTTPException(status_code=500, detail=f"ANALYSIS_FAILED: {e}")
+        job_id = await enqueue_analysis(request_id)
+    except ValueError as e:
+        if "ANALYSIS_IN_PROGRESS" in str(e):
+            raise HTTPException(status_code=409, detail="ANALYSIS_IN_PROGRESS")
+        raise HTTPException(status_code=400, detail=str(e))
 
-    duration_ms = int((time.monotonic() - start) * 1000)
+    logger.info(
+        "analysis.enqueued",
+        extra={"event": "analysis.enqueued", "request_id": str(request_id), "job_id": str(job_id)},
+    )
 
-    return AnalysisResponse(
+    return AnalyzeEnqueueResponse(
+        message="Analysis started",
+        job_id=job_id,
         request_id=request_id,
-        status="completed",
-        summary=AnalysisSummary(**summary),
-        duration_ms=duration_ms,
     )
 
 
 @router.get("/api/requests/{request_id}/results")
 async def get_results(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     type: str = Query(..., pattern="^(missing_in_pdf|extra_in_pdf)$"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
@@ -152,7 +144,6 @@ async def _get_page_info(pdf_page_id: uuid.UUID | None, db: AsyncSession) -> dic
     page = await db.get(PDFPage, pdf_page_id)
     if page is None:
         return None
-    # Eagerly load the pdf_file relationship
     pdf_file = await db.get(PDFFile, page.pdf_file_id)
     return {
         "file_name": pdf_file.file_name if pdf_file else "unknown",

@@ -1,17 +1,28 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { listRequests, RequestListItem } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import StatusBadge from '@/components/StatusBadge';
 
 export default function Dashboard() {
+  const router = useRouter();
+  const { isAuthenticated, initialising, isAnalystOrAbove } = useAuth();
   const [requests, setRequests] = useState<RequestListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  // Auth guard
+  useEffect(() => {
+    if (!initialising && !isAuthenticated) {
+      router.replace('/login');
+    }
+  }, [initialising, isAuthenticated, router]);
 
   const fetch = useCallback(async () => {
     setLoading(true);
@@ -28,8 +39,20 @@ export default function Dashboard() {
   }, [page]);
 
   useEffect(() => {
-    fetch();
-  }, [fetch]);
+    if (isAuthenticated) {
+      fetch();
+    }
+  }, [fetch, isAuthenticated]);
+
+  if (initialising) {
+    return (
+      <div className="rounded-lg border bg-white p-12 text-center text-gray-500">
+        Loading…
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) return null;
 
   return (
     <div className="space-y-6">
@@ -41,12 +64,14 @@ export default function Dashboard() {
             {total > 0 ? `${total} request${total === 1 ? '' : 's'} found` : 'Create your first request to get started'}
           </p>
         </div>
-        <Link
-          href="/requests/new"
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          + New Request
-        </Link>
+        {isAnalystOrAbove && (
+          <Link
+            href="/requests/new"
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            + New Request
+          </Link>
+        )}
       </div>
 
       {/* Error */}
@@ -83,12 +108,14 @@ export default function Dashboard() {
             />
           </svg>
           <p className="text-gray-500">No requests yet</p>
-          <Link
-            href="/requests/new"
-            className="mt-4 inline-block rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            Create your first request
-          </Link>
+          {isAnalystOrAbove && (
+            <Link
+              href="/requests/new"
+              className="mt-4 inline-block rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              Create your first request
+            </Link>
+          )}
         </div>
       )}
 

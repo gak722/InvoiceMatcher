@@ -9,8 +9,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
+from app.core.auth import get_analyst_or_admin, get_current_user
 from app.db.session import get_db
-from app.models import OrderRow, Request
+from app.models import OrderRow, Request, User
 from app.schemas.order import OrderPreviewResponse, OrderUploadResponse
 from app.services.order_parser import parse_order_file
 from app.storage import get_storage_backend, order_file_key
@@ -27,6 +28,7 @@ BATCH_SIZE = 500
 async def upload_order_file(
     request_id: uuid.UUID,
     file: UploadFile,
+    current_user: User = Depends(get_analyst_or_admin),
     order_id_column: str = Form("Order Id"),
     db: AsyncSession = Depends(get_db),
 ) -> OrderUploadResponse:
@@ -116,6 +118,7 @@ async def upload_order_file(
 @router.get("/api/requests/{request_id}/orders")
 async def download_order_file(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Download the original order file."""
@@ -142,6 +145,7 @@ async def download_order_file(
 @router.get("/api/requests/{request_id}/orders/preview")
 async def preview_order_data(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> OrderPreviewResponse:
     """Preview first 100 rows of order data."""

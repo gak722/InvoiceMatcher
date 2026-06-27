@@ -7,11 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_admin_user, get_analyst_or_admin, get_current_user
 from app.db.session import get_db
 from app.models import (
     PDFFile,
     ReconciliationResult,
     Request,
+    User,
 )
 from app.schemas.request import (
     PDFItem,
@@ -31,6 +33,7 @@ router = APIRouter(prefix="/api/requests", tags=["requests"])
 @router.post("", response_model=RequestResponse, status_code=201)
 async def create_request(
     body: RequestCreate,
+    current_user: User = Depends(get_analyst_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> RequestResponse:
     """Create a new reconciliation request."""
@@ -38,6 +41,7 @@ async def create_request(
         id=uuid.uuid4(),
         name=body.name,
         status="uploaded",
+        created_by=current_user.id,
     )
     db.add(req)
     await db.flush()
@@ -58,6 +62,7 @@ async def create_request(
 
 @router.get("", response_model=RequestListResponse)
 async def list_requests(
+    current_user: User = Depends(get_current_user),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -110,6 +115,7 @@ async def list_requests(
 @router.get("/{request_id}", response_model=RequestDetailResponse)
 async def get_request(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> RequestDetailResponse:
     """Get full request detail including PDF list and result summary."""
@@ -159,9 +165,10 @@ async def get_request(
 @router.delete("/{request_id}", status_code=204)
 async def delete_request(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Delete a request and all associated data (DB cascade + storage files)."""
+    """Delete a request and all associated data (DB cascade + storage files). Admin only."""
     req = await db.get(Request, request_id)
     if req is None:
         raise HTTPException(status_code=404, detail="Request not found")

@@ -3,9 +3,11 @@
 import logging
 import re
 from io import BytesIO
+from pathlib import Path
 
 import pdfplumber
 
+from app.core.config import settings
 from app.models import PDFFile
 from app.storage import get_storage_backend
 
@@ -47,6 +49,32 @@ async def parse_all_pdfs_for_request(
 
             stream = await storage.get(pdf_file.file_path)
             pdf_bytes = stream.read()
+            page_to_id = extract_order_ids_from_bytes(pdf_bytes)
+            results[idx] = page_to_id
+        except Exception as e:
+            logger.error("Failed to parse PDF", extra={"pdf_id": str(pdf_file.id), "error": str(e)})
+            results[idx] = {}
+
+    return results
+
+
+# ── Sync variant (for background worker) ────────────────────────
+
+def parse_all_pdfs_for_request_sync(
+    pdf_files: list[PDFFile],
+) -> dict[int, dict[int, str | None]]:
+    """Sync version that reads files directly from disk."""
+    storage_root = Path(settings.storage_local_path).resolve()
+    results: dict[int, dict[int, str | None]] = {}
+
+    for idx, pdf_file in enumerate(pdf_files):
+        try:
+            path = (storage_root / pdf_file.file_path).resolve()
+            if not path.exists():
+                logger.warning("PDF file not found", extra={"path": pdf_file.file_path})
+                continue
+
+            pdf_bytes = path.read_bytes()
             page_to_id = extract_order_ids_from_bytes(pdf_bytes)
             results[idx] = page_to_id
         except Exception as e:

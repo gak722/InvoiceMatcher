@@ -1,6 +1,6 @@
 # MVP Deployment Guide
 
-> **Phase 1** — Production deployment notes for the Invoice Matcher Pro MVP.
+> **Phase 2** — Production deployment notes for the Invoice Matcher Pro MVP.
 
 ## Architecture
 
@@ -10,7 +10,7 @@
                         │  Next.js 14   │
                         │   :3000       │
                         └──────┬───────┘
-                               │ HTTP
+                               │ HTTP (JWT auth)
                         ┌──────▼───────┐
                         │   Backend     │
                         │  FastAPI      │
@@ -24,7 +24,9 @@
                         └──────────────┘
 ```
 
-Files are stored on the local disk under a configurable data directory (`STORAGE_LOCAL_PATH`).
+Files are stored on the local disk under a configurable data directory (`STORAGE_LOCAL_PATH`).  
+Analysis runs asynchronously in a background thread.  
+Authentication is handled via JWT tokens (no external auth provider or Redis required).
 
 ## Environment variables
 
@@ -33,6 +35,10 @@ Files are stored on the local disk under a configurable data directory (`STORAGE
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string (`postgresql+asyncpg://user:pass@host:5432/dbname`) |
 | `STORAGE_LOCAL_PATH` | No | `./data` | Directory for file storage (order files, PDFs) |
 | `CORS_ORIGINS` | No | `http://localhost:3000` | Comma-separated allowed CORS origins |
+| `JWT_SECRET` | No | `change-me-in-production-use-a-real-secret` | Secret key for signing JWT tokens |
+| `JWT_ALGORITHM` | No | `HS256` | JWT signing algorithm |
+| `JWT_EXPIRE_MINUTES` | No | `1440` (24 h) | JWT token expiry in minutes |
+| `WORKER_MAX_RETRIES` | No | `3` | Max retries for background analysis jobs |
 | `NEXT_PUBLIC_API_URL` | Yes (frontend) | `http://localhost:8000` | Backend API URL for the frontend client |
 
 ### Production values
@@ -42,10 +48,29 @@ Files are stored on the local disk under a configurable data directory (`STORAGE
 DATABASE_URL=postgresql+asyncpg://invoicematcher:secure_password@db.internal:5432/invoicematcher
 STORAGE_LOCAL_PATH=/data/invoice-files
 CORS_ORIGINS=https://app.example.com
+JWT_SECRET=replace-with-a-strong-random-secret
 
 # Frontend
 NEXT_PUBLIC_API_URL=https://api.example.com
 ```
+
+## Roles & access
+
+| Role | Permissions |
+|------|-------------|
+| **admin** | Full access — create/edit/delete requests, manage users, view all data |
+| **analyst** | Create and run analysis on requests |
+| **viewer** | Read-only access — browse requests and view results |
+
+### Seeding the first admin
+
+```bash
+cd backend
+python scripts/seed_admin.py --email admin@example.com --password my-secure-password
+```
+
+Default credentials if no flags provided: `admin@example.com` / `admin123`  
+**Change the password immediately in production.**
 
 ## HTTPS termination
 
@@ -88,7 +113,7 @@ server {
 ## Data persistence
 
 - **Database**: Use a managed PostgreSQL (RDS, Cloud SQL, etc.) or self-hosted with persistent volumes.
-- **File storage**: The `STORAGE_LOCAL_PATH` directory must be backed up regularly. In Phase 2 this will be replaced with S3-compatible object storage.
+- **File storage**: The `STORAGE_LOCAL_PATH` directory must be backed up regularly. The platform uses purely local disk storage (cloud object storage is not supported).
 
 ## Running without Docker (dev)
 
@@ -107,7 +132,7 @@ This starts all three services (frontend, backend, postgres) and mounts a local 
 The backend outputs structured JSON logs to stdout at INFO level. Example:
 
 ```json
-{"event": "order.uploaded", "request_id": "...", "row_count": 1500, "file_name": "orders.csv", "timestamp": "..."}
+{"event": "analysis.completed", "request_id": "...", "job_id": "...", "duration_ms": 45000, "timestamp": "..."}
 ```
 
 In production, configure your log aggregator (e.g., systemd-journald, CloudWatch, DataDog) to collect stdout.
@@ -120,16 +145,18 @@ In production, configure your log aggregator (e.g., systemd-journald, CloudWatch
 - [ ] Filenames sanitised (path traversal protection)
 - [ ] No public unauthenticated access to file storage directory
 - [ ] All database queries use parameterized SQL (SQLAlchemy ORM)
+- [ ] JWT secret is a strong random value, not the default
+- [ ] Default admin password changed immediately after first login
 
 ## Performance
 
 | Metric | Target | Notes |
 |--------|--------|-------|
-| 100 PDF pages analyze | < 2 minutes | Single-threaded synchronous; Phase 2 introduces background workers |
+| 100 PDF pages analyze | < 2 minutes | Background worker with progress tracking |
 | 50k order rows import | < 60 seconds | Batch inserts of 500 rows |
 
-## Upgrade path to Phase 2
+## Upgrade path
 
-- Parse and reconcile logic are pure functions/services — they can be wrapped in background workers without rewriting rules.
-- File storage has an abstract backend — swap `LocalStorage` for `S3Storage` by changing `app.storage.backend`.
-- Auth middleware can be added without changing existing route logic.
+- The async worker runs in-process via threads. For higher throughput, extract to a separate process consuming from a job queue (e.g., RabbitMQ, Redis RQ).
+- Role-based access control can be extended with per-resource permissions.
+- File storage abstraction is available at `backend/app/storage/` if a future phase adds cloud storage.

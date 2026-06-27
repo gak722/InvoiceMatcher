@@ -9,8 +9,7 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql://invoicematcher:invoicematcher@localhost:5432/invoicematcher"
 
-    # Storage
-    storage_backend: str = "local"
+    # Storage — local disk only
     storage_local_path: str = "./data/storage"
 
     # API
@@ -21,12 +20,13 @@ class Settings(BaseSettings):
     # CORS — comma-separated origins, default allows local dev
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
 
-    # Phase 2 placeholders
-    redis_url: str | None = None
-    aws_access_key_id: str | None = None
-    aws_secret_access_key: str | None = None
-    aws_s3_bucket: str | None = None
-    aws_region: str | None = None
+    # Auth
+    jwt_secret: str = "change-me-in-production-use-a-real-secret"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 1440  # 24 hours
+
+    # Background worker
+    worker_max_retries: int = 3
 
     model_config = {
         "env_file": ".env",

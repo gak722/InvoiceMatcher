@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { AuthProvider } from '@/lib/auth-context';
+import Header from '@/components/Header';
 
 export const metadata: Metadata = {
   title: 'Invoice Matcher Pro',
@@ -14,14 +16,10 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen bg-gray-50 text-gray-900">
-        <header className="border-b bg-white shadow-sm">
-          <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
-            <h1 className="text-xl font-semibold text-blue-600">
-              Invoice Matcher Pro
-            </h1>
-          </div>
-        </header>
-        <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+        <AuthProvider>
+          <Header />
+          <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+        </AuthProvider>
       </body>
     </html>
   );

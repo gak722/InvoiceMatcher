@@ -15,8 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.responses import StreamingResponse
 
+from app.core.auth import get_current_user
 from app.db.session import get_db
-from app.models import PDFFile, PDFPage, ReconciliationResult, Request
+from app.models import PDFFile, PDFPage, ReconciliationResult, Request, User
 from app.storage import extra_page_key, get_storage_backend
 
 logger = logging.getLogger("api")
@@ -28,6 +29,7 @@ EXTRA_PAGE_GENERATED_FLAG = "extra_pages_generated"  # not used yet
 @router.get("/api/requests/{request_id}/export/missing")
 async def export_missing_csv(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Export missing order IDs as a CSV file."""
@@ -71,6 +73,7 @@ async def export_missing_csv(
 @router.get("/api/requests/{request_id}/export/extra")
 async def export_extra_zip(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Export extra PDF pages as a ZIP file of single-page PDFs."""

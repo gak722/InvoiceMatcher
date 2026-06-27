@@ -10,8 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
+from app.core.auth import get_analyst_or_admin, get_current_user
 from app.db.session import get_db
-from app.models import PDFFile, Request
+from app.models import PDFFile, Request, User
 from app.schemas.pdf import PDFListItem, PDFListResponse, PDFUploadFailed, PDFUploadItem, PDFUploadResponse
 from app.storage import get_storage_backend, pdf_file_key
 
@@ -27,6 +28,7 @@ ALLOWED_PDF_EXTENSIONS = {".pdf"}
 async def upload_pdfs(
     request_id: uuid.UUID,
     files: list[UploadFile],
+    current_user: User = Depends(get_analyst_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> PDFUploadResponse:
     """Upload one or more PDF files for a request. Partial success supported."""
@@ -128,6 +130,7 @@ async def upload_pdfs(
 @router.get("/api/requests/{request_id}/pdfs")
 async def list_pdfs(
     request_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PDFListResponse:
     """List all PDFs for a request."""
@@ -156,6 +159,7 @@ async def list_pdfs(
 async def download_pdf(
     request_id: uuid.UUID,
     pdf_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Download a specific PDF file."""
