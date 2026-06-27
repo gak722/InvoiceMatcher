@@ -159,6 +159,66 @@ async def export_extra_zip(
     )
 
 
+@router.get("/api/requests/{request_id}/export/extra/page/{pdf_page_id}")
+async def download_extra_page(
+    request_id: uuid.UUID,
+    pdf_page_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Download a single extra PDF page as an individual PDF file."""
+    # Look up the result by pdf_page_id to get the order_id
+    result_stmt = select(ReconciliationResult).where(
+        ReconciliationResult.request_id == request_id,
+        ReconciliationResult.pdf_page_id == pdf_page_id,
+        ReconciliationResult.mismatch_type == "extra_in_pdf",
+    )
+    result = (await db.execute(result_stmt)).scalar_one_or_none()
+    if result is None:
+        raise HTTPException(status_code=404, detail="Extra page result not found")
+
+    # Look up the page to find the source PDF
+    page = await db.get(PDFPage, pdf_page_id)
+    if page is None:
+        raise HTTPException(status_code=404, detail="PDF page not found")
+
+    pdf_file = await db.get(PDFFile, page.pdf_file_id)
+    if pdf_file is None:
+        raise HTTPException(status_code=404, detail="Source PDF file not found")
+
+    try:
+        storage = get_storage_backend()
+        stream = await storage.get(pdf_file.file_path)
+        pdf_bytes = stream.read()
+
+        reader = pypdf.PdfReader(BytesIO(pdf_bytes))
+        if page.page_number >= len(reader.pages):
+            raise HTTPException(status_code=500, detail="Page number out of range")
+
+        writer = pypdf.PdfWriter()
+        writer.add_page(reader.pages[page.page_number])
+
+        page_buffer = BytesIO()
+        writer.write(page_buffer)
+        page_buffer.seek(0)
+
+        order_id = result.order_id
+        filename = f"error_{order_id}.pdf"
+
+        return StreamingResponse(
+            iter([page_buffer.getvalue()]),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to generate extra page PDF", extra={"error": str(e)})
+        raise HTTPException(status_code=500, detail="Failed to generate PDF")
+
+
 async def _check_has_results(request_id: uuid.UUID, db: AsyncSession) -> None:
     """Raise 400 if no results exist for this request."""
     q = select(func.count(ReconciliationResult.id)).where(ReconciliationResult.request_id == request_id)

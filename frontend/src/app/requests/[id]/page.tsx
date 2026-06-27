@@ -27,7 +27,7 @@ type Tab = 'order' | 'pdfs' | 'missing' | 'extra';
 export default function RequestDetail() {
   const params = useParams();
   const router = useRouter();
-  const { isAuthenticated, initialising, isAdmin, isAnalystOrAbove } = useAuth();
+  const { isAuthenticated, initialising, isAdmin, isAnalystOrAbove, token } = useAuth();
   const id = params.id as string;
 
   const [detail, setDetail] = useState<RequestDetailResponse | null>(null);
@@ -724,6 +724,7 @@ export default function RequestDetail() {
                             <th className="px-3 py-2 font-medium">File</th>
                             <th className="px-3 py-2 font-medium">Page</th>
                             <th className="px-3 py-2 font-medium">Found At</th>
+                            <th className="px-3 py-2 font-medium">PDF</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y font-mono text-xs">
@@ -732,16 +733,54 @@ export default function RequestDetail() {
                             pdf_file_name: string;
                             page_number: number;
                             created_at: string;
-                          }[]).map((item, i) => (
-                            <tr key={i} className="hover:bg-gray-50">
-                              <td className="px-3 py-2 text-orange-700">{item.order_id}</td>
-                              <td className="px-3 py-2 text-gray-700">{item.pdf_file_name}</td>
-                              <td className="px-3 py-2 text-gray-600">{item.page_number}</td>
-                              <td className="px-3 py-2 text-gray-500">
-                                {new Date(item.created_at).toLocaleString()}
-                              </td>
-                            </tr>
-                          ))}
+                            pdf_page_id: string;
+                          }[]).map((item, i) => {
+                            const downloadUrl = `${process.env.NEXT_PUBLIC_API_URL || ''}/api/requests/${id}/export/extra/page/${item.pdf_page_id}`;
+                            return (
+                              <tr key={i} className="hover:bg-gray-50">
+                                <td className="px-3 py-2 text-orange-700">{item.order_id}</td>
+                                <td className="px-3 py-2 text-gray-700">{item.pdf_file_name}</td>
+                                <td className="px-3 py-2 text-gray-600">{item.page_number}</td>
+                                <td className="px-3 py-2 text-gray-500">
+                                  {new Date(item.created_at).toLocaleString()}
+                                </td>
+                                <td className="px-3 py-2">
+                                  <a
+                                    href={downloadUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 hover:text-blue-800 hover:underline"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      // Use token from auth context for auth header
+                                      fetch(downloadUrl, {
+                                        headers: { Authorization: `Bearer ${token}` },
+                                      })
+                                        .then((res) => {
+                                          if (!res.ok) throw new Error('Download failed');
+                                          return res.blob();
+                                        })
+                                        .then((blob) => {
+                                          const url = URL.createObjectURL(blob);
+                                          const a = document.createElement('a');
+                                          a.href = url;
+                                          a.download = `error_${item.order_id}.pdf`;
+                                          document.body.appendChild(a);
+                                          a.click();
+                                          document.body.removeChild(a);
+                                          URL.revokeObjectURL(url);
+                                        })
+                                        .catch((err) => {
+                                          console.error('Download error', err);
+                                        });
+                                    }}
+                                  >
+                                    Download
+                                  </a>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
