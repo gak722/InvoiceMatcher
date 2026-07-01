@@ -529,3 +529,13 @@ export function exportMissingCsv(requestId: string): Promise<Blob> {
 export function exportExtraZip(requestId: string): Promise<Blob> {
   return apiBlob(`/api/requests/${requestId}/export/extra`);
 }
+
+// ── Sticker Grid ────────────────────────────────────────────────
+
+export type {
+  LayoutPreviewResponse,
+  StickerGridConfig,
+} from '@/lib/sticker-grid/types';
+
+export { previewStickerGridLayout } from '@/lib/sticker-grid/api';
+

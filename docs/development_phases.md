@@ -403,3 +403,13 @@ The PRD is fully addressed for v1.0 when:
 - Success metrics §14 are measurable in staging (accuracy sample, performance benchmark, audit trail).
 
 Future enhancements (OCR, ERP, multi-tenant, email/webhooks) remain out of v1.0 scope per PRD §15.
+
+---
+
+## Standalone tools (post-MVP)
+
+| Tool | Spec | Route |
+|------|------|-------|
+| PDF Sticker Grid Imposition | [sticker-grid-imposition.md](./specs/sticker-grid-imposition.md) | `/tools/sticker-grid` |
+
+Independent of reconciliation phases; uses shared auth and API infrastructure.

@@ -38,6 +38,14 @@ export default function Header() {
                   New Request
                 </Link>
               )}
+              {isAuthenticated && (
+                <Link
+                  href="/tools/sticker-grid"
+                  className="text-sm font-medium text-gray-600 hover:text-gray-900"
+                >
+                  Sticker Grid
+                </Link>
+              )}
               {isAdmin && (
                 <Link
                   href="/users"

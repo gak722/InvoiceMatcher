@@ -50,6 +50,11 @@ Detailed feature specs for each development phase. Each file is self-contained a
 | [frontend-updates](./phase-2/frontend-updates.md) | Login, progress, role-based UI |
 | [operations](./phase-2/operations.md) | Docker images, env config |
 
+### Standalone tools
+| Spec | Feature |
+|------|---------|
+| [sticker-grid-imposition](./sticker-grid-imposition.md) | PDF sticker grid imposition for print-ready label sheets |
+
 ### Phase 3 — Enhanced UX & Reporting
 | Spec | Feature |
 |------|---------|

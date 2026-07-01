@@ -102,6 +102,15 @@
 - **Progress indicators** for file uploads and analysis.  
 - **Notification** when analysis completes.
 
+### 3.7 PDF Sticker Grid Imposition
+- **Purpose:** Convert a one-sticker-per-page PDF into a print-ready grid on A4/Letter/Legal pages for efficient label printing.  
+- **Crop selection:** User draws a rectangle on the first page (PDF.js); the same crop applies to every source page. Stickers are **never scaled**.  
+- **Layout options:** Page size, margins (mm), horizontal/vertical gap (mm), horizontal alignment (left/center/right).  
+- **Live preview:** SVG layout driven by the backend layout algorithm (preview matches output).  
+- **Output:** New PDF with stickers imposed in a calculated grid; vector quality preserved.  
+- **Persistence:** Last-used layout settings stored in browser localStorage.  
+- **Spec:** See [sticker-grid-imposition.md](./specs/sticker-grid-imposition.md).
+
 ---
 
 ## 4. Non‑Functional Requirements
